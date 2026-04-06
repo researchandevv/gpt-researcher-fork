@@ -8,6 +8,7 @@ from gpt_researcher.llm_provider.generic.base import ReasoningEfforts
 from ..utils.llm import create_chat_completion
 from ..utils.enum import ReportType, ReportSource, Tone
 from ..actions.query_processing import get_search_results
+from ..errors import default_circuit_breaker
 
 logger = logging.getLogger(__name__)
 
@@ -99,8 +100,13 @@ class DeepResearchSkill:
     async def generate_research_plan(self, query: str, num_questions: int = 3) -> List[str]:
         """Generate follow-up questions to clarify research direction"""
         # Get initial search results from all retrievers to inform query generation
+        # Uses circuit breaker to skip retrievers that have failed repeatedly
         all_search_results = []
         for retriever in self.researcher.retrievers:
+            retriever_name = getattr(retriever, '__name__', str(retriever))
+            if not default_circuit_breaker.can_execute(retriever_name):
+                logger.info(f"Skipping retriever '{retriever_name}' — circuit breaker open")
+                continue
             try:
                 results = await get_search_results(
                     query,
@@ -108,8 +114,10 @@ class DeepResearchSkill:
                     researcher=self.researcher
                 )
                 all_search_results.extend(results)
+                default_circuit_breaker.record_success(retriever_name)
             except Exception as e:
-                logger.warning(f"Error with retriever {retriever.__name__}: {e}")
+                default_circuit_breaker.record_failure(retriever_name, str(e))
+                logger.warning(f"Error with retriever {retriever_name}: {e}")
         search_results = all_search_results
         logger.info(f"Initial web knowledge obtained: {len(search_results)} results")
 

@@ -1,8 +1,11 @@
 import unittest
 from unittest.mock import MagicMock, patch, AsyncMock
 import asyncio
-from gpt_researcher.agent import GPTResearcher
+import pytest
 import os
+
+langchain_openai = pytest.importorskip("langchain_openai", reason="langchain-openai not installed (upstream dep)")
+from gpt_researcher.agent import GPTResearcher
 
 class TestQuickSearch(unittest.TestCase):
 

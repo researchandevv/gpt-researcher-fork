@@ -20,6 +20,7 @@ from .actions import (
 from .config import Config
 from .llm_provider import GenericLLMProvider
 from .memory import Memory
+from .state import ResearchPhase, ResearchState
 from .prompts import get_prompt_family
 from .skills.browser import BrowserManager
 from .skills.context_manager import ContextManager
@@ -198,6 +199,9 @@ class GPTResearcher:
 
         # Handle MCP strategy configuration with backwards compatibility
         self.mcp_strategy = self._resolve_mcp_strategy(mcp_strategy, mcp_max_iterations)
+
+        # Initialize research state machine for provenance tracking
+        self.research_state = ResearchState(query=self.query)
     
     def _generate_research_id(self) -> str:
         """Generate a unique research ID for this session.
@@ -352,6 +356,9 @@ class GPTResearcher:
             self._current_step = "deep_research"
             return await self._handle_deep_research(on_progress)
 
+        # Transition: INITIALIZED -> PLANNING
+        self.research_state.transition_to(ResearchPhase.PLANNING)
+
         if not (self.agent and self.role):
             self._current_step = "agent_selection"
             await self._log_event("action", action="choose_agent")
@@ -372,6 +379,9 @@ class GPTResearcher:
                 "role": self.role
             })
 
+        # Transition: PLANNING -> SEARCHING
+        self.research_state.transition_to(ResearchPhase.SEARCHING)
+
         await self._log_event("research", step="conducting_research", details={
             "agent": self.agent,
             "role": self.role
@@ -382,7 +392,10 @@ class GPTResearcher:
         await self._log_event("research", step="research_completed", details={
             "context_length": len(self.context)
         })
-        
+
+        # Transition: SEARCHING -> ANALYZING
+        self.research_state.transition_to(ResearchPhase.ANALYZING)
+
         # Pre-generate images if enabled (happens BEFORE report writing for better UX)
         self.available_images = []
         if self.image_generator and self.image_generator.is_enabled():
@@ -466,15 +479,23 @@ class GPTResearcher:
         Returns:
             The generated report as a string.
         """
+        # Transition: ANALYZING -> SYNTHESIZING
+        if self.research_state.phase == ResearchPhase.ANALYZING:
+            self.research_state.transition_to(ResearchPhase.SYNTHESIZING)
+
         # Use pre-generated images if available (generated during conduct_research)
         has_available_images = bool(self.available_images)
-        
+
         self._current_step = "report_writing"
         await self._log_event("research", step="writing_report", details={
             "existing_headers": existing_headers,
             "context_source": "external" if ext_context else "internal",
             "available_images_count": len(self.available_images),
         })
+
+        # Transition: SYNTHESIZING -> REPORTING
+        if self.research_state.phase == ResearchPhase.SYNTHESIZING:
+            self.research_state.transition_to(ResearchPhase.REPORTING)
 
         # Generate report with available images embedded
         report = await self.report_generator.write_report(
@@ -484,6 +505,10 @@ class GPTResearcher:
             custom_prompt=custom_prompt,
             available_images=self.available_images,  # Pass pre-generated images
         )
+
+        # Transition: REPORTING -> COMPLETED
+        if self.research_state.phase == ResearchPhase.REPORTING:
+            self.research_state.transition_to(ResearchPhase.COMPLETED)
 
         await self._log_event("research", step="report_completed", details={
             "report_length": len(report),

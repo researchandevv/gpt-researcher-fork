@@ -3,6 +3,8 @@ import asyncio
 from pathlib import Path
 import json
 import logging
+
+pytest.importorskip("fastapi", reason="fastapi not installed (upstream dep)")
 from fastapi import WebSocket
 from datetime import datetime
 

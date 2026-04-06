@@ -25,6 +25,7 @@ Prerequisites:
 import asyncio
 import os
 import logging
+import pytest
 from typing import Dict, List, Any
 
 # Configure logging
@@ -90,6 +91,9 @@ def setup_environment():
     print("✅ All required environment variables are set")
     return True
 
+@pytest.mark.asyncio
+@pytest.mark.skipif(not os.environ.get("TAVILY_API_KEY") or os.environ.get("TAVILY_API_KEY") == "test-key",
+                    reason="TAVILY_API_KEY not set (integration test)")
 async def test_web_search_mcp():
     """Test MCP integration with web search (Tavily) for news and general topics."""
     print("\n🌐 Testing Web Search MCP Integration")
@@ -152,6 +156,9 @@ async def test_web_search_mcp():
         logger.exception("Web search MCP test error:")
         return False
 
+@pytest.mark.asyncio
+@pytest.mark.skipif(not os.environ.get("GITHUB_PERSONAL_ACCESS_TOKEN"),
+                    reason="GITHUB_PERSONAL_ACCESS_TOKEN not set (integration test)")
 async def test_github_mcp():
     """Test MCP integration with GitHub for code-related queries."""
     print("\n🐙 Testing GitHub MCP Integration")

@@ -10,6 +10,8 @@ import tempfile
 import os
 import shutil
 from unittest.mock import Mock, MagicMock
+
+fastapi = pytest.importorskip("fastapi", reason="fastapi not installed (upstream dep)")
 from fastapi import HTTPException
 from fastapi.responses import JSONResponse
 

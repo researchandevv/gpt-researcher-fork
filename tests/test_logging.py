@@ -1,5 +1,7 @@
 import pytest
 from unittest.mock import AsyncMock
+
+pytest.importorskip("fastapi", reason="fastapi not installed (upstream dep)")
 from fastapi import WebSocket
 from backend.server.server_utils import CustomLogsHandler
 import os

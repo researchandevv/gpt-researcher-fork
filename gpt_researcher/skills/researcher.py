@@ -16,6 +16,7 @@ from ..actions.utils import stream_output
 from ..document import DocumentLoader, LangChainDocumentLoader, OnlineDocumentLoader
 from ..utils.enum import ReportSource, ReportType
 from ..utils.logging_config import get_json_handler
+from ..errors import default_circuit_breaker
 
 
 class ResearchConductor:
@@ -59,7 +60,19 @@ class ResearchConductor:
             self.researcher.websocket,
         )
 
-        search_results = await get_search_results(query, self.researcher.retrievers[0], query_domains, researcher=self.researcher)
+        retriever = self.researcher.retrievers[0]
+        retriever_name = getattr(retriever, '__name__', str(retriever))
+        if default_circuit_breaker.can_execute(retriever_name):
+            try:
+                search_results = await get_search_results(query, retriever, query_domains, researcher=self.researcher)
+                default_circuit_breaker.record_success(retriever_name)
+            except Exception as e:
+                default_circuit_breaker.record_failure(retriever_name, str(e))
+                self.logger.warning(f"Retriever {retriever_name} failed: {e}")
+                search_results = []
+        else:
+            self.logger.info(f"Skipping retriever '{retriever_name}' — circuit breaker open")
+            search_results = []
         self.logger.info(f"Initial search results obtained: {len(search_results)} results")
 
         await stream_output(
@@ -407,14 +420,19 @@ class ResearchConductor:
             self.logger.info(f"Executing MCP research for query {i}/{len(queries)}: {query}")
             
             for retriever in mcp_retrievers:
+                retriever_name = getattr(retriever, '__name__', str(retriever))
+                if not default_circuit_breaker.can_execute(retriever_name):
+                    self.logger.info(f"Skipping MCP retriever '{retriever_name}' — circuit breaker open")
+                    continue
                 try:
                     mcp_results = await self._execute_mcp_research(retriever, query)
+                    default_circuit_breaker.record_success(retriever_name)
                     if mcp_results:
                         for result in mcp_results:
                             content = result.get("body", "")
                             url = result.get("href", "")
                             title = result.get("title", "")
-                            
+
                             if content:
                                 context_entry = {
                                     "content": content,
@@ -424,9 +442,9 @@ class ResearchConductor:
                                     "source_type": "mcp"
                                 }
                                 all_mcp_context.append(context_entry)
-                        
+
                         self.logger.info(f"Added {len(mcp_results)} MCP results for query: {query}")
-                        
+
                         if self.researcher.verbose:
                             await stream_output(
                                 "logs",
@@ -435,6 +453,7 @@ class ResearchConductor:
                                 self.researcher.websocket,
                             )
                 except Exception as e:
+                    default_circuit_breaker.record_failure(retriever_name, str(e))
                     self.logger.error(f"Error in MCP research for query '{query}': {e}")
                     if self.researcher.verbose:
                         await stream_output(
@@ -826,9 +845,13 @@ class ResearchConductor:
         """
         retriever_name = retriever.__name__
         is_mcp_retriever = "mcpretriever" in retriever_name.lower()
-        
+
+        if not default_circuit_breaker.can_execute(retriever_name):
+            self.logger.info(f"Skipping retriever '{retriever_name}' — circuit breaker open")
+            return []
+
         self.logger.info(f"Searching with {retriever_name} for query: {query}")
-        
+
         try:
             # Instantiate the retriever
             retriever_instance = retriever(
@@ -888,11 +911,13 @@ class ResearchConductor:
                             self.researcher.websocket,
                         )
                 
+                default_circuit_breaker.record_success(retriever_name)
                 return results
             else:
                 self.logger.error(f"Retriever {retriever_name} does not have a search method")
                 return []
         except Exception as e:
+            default_circuit_breaker.record_failure(retriever_name, str(e))
             self.logger.error(f"Error searching with {retriever_name}: {str(e)}")
             if is_mcp_retriever and self.researcher.verbose:
                 await stream_output(

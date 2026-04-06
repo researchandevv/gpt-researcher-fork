@@ -1,11 +1,13 @@
 import os
 from pathlib import Path
 import sys
+import pytest
 
 # Add the project root to Python path
 project_root = Path(__file__).parent.parent
 sys.path.append(str(project_root))
 
+pytest.importorskip("fastapi", reason="fastapi not installed (upstream dep)")
 from backend.server.server_utils import CustomLogsHandler
 
 def test_logs_creation():
